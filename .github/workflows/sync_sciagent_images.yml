@@ -1,0 +1,70 @@
+name: Sync SciAgent Docker Images to Aliyun ACR (Shanghai)
+
+on:
+  workflow_dispatch:
+    inputs:
+      manifest_file:
+        description: "TSV manifest path in repo"
+        required: true
+        default: "sciagent_top300_sync_manifest.tsv"
+      start_idx:
+        description: "Start row index (0-based, inclusive)"
+        required: true
+        default: "0"
+      batch_size:
+        description: "Number of images to sync (first test: 5 for all 5 smoke pools; then 30-50)"
+        required: true
+        default: "5"
+      acr_registry:
+        description: "Aliyun ACR public registry host"
+        required: true
+        default: "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com"
+      concurrency:
+        description: "Parallel crane copy workers (2-4 recommended)"
+        required: true
+        default: "3"
+
+jobs:
+  sync-batch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout manifest
+        uses: actions/checkout@v4
+
+      - name: Install crane (registry-to-registry streaming copy, zero unpack)
+        run: |
+          set -euo pipefail
+          VERSION=$(curl -sS https://api.github.com/repos/google/go-containerregistry/releases/latest | jq -r '.tag_name // empty')
+          VERSION="${VERSION:-v0.20.2}"
+          echo "Installing crane ${VERSION}..."
+          curl -sSL "https://github.com/google/go-containerregistry/releases/download/${VERSION}/go-containerregistry_Linux_x86_64.tar.gz" | sudo tar -zx -C /usr/local/bin crane
+          crane version
+
+      - name: Login to Aliyun ACR (and optional Docker Hub)
+        env:
+          ACR_REG: ${{ inputs.acr_registry }}
+          ACR_USER: ${{ secrets.ACR_USERNAME }}
+          ACR_PASS: ${{ secrets.ACR_PASSWORD }}
+          DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "$ACR_PASS" | crane auth login "$ACR_REG" -u "$ACR_USER" --password-stdin
+          if [ -n "${DH_USER:-}" ] && [ -n "${DH_TOKEN:-}" ]; then
+            echo "$DH_TOKEN" | crane auth login index.docker.io -u "$DH_USER" --password-stdin
+            echo "Logged into Docker Hub (higher pull quota)."
+          else
+            echo "Using anonymous Docker Hub pull (recommended <= 50 images per 6h)."
+          fi
+
+      - name: Stream-copy batch to Aliyun ACR
+        env:
+          MANIFEST: ${{ inputs.manifest_file }}
+          START_IDX: ${{ inputs.start_idx }}
+          BATCH_SIZE: ${{ inputs.batch_size }}
+          ACR_REG: ${{ inputs.acr_registry }}
+          ACR_NS: ${{ secrets.ACR_NAMESPACE }}
+          CONCURRENCY: ${{ inputs.concurrency }}
+        run: |
+          python3 sync_batch.py
