@@ -1,9 +1,9 @@
 {
-  "run_id": "planA-wave3-idx900-1299-20261209",
-  "manifest_file": "sciagent_planA_1300_sync_manifest.tsv",
-  "start_idx": 900,
-  "batch_size": 400,
-  "shards": 12,
+  "run_id": "planA-catchup-68-20261209",
+  "manifest_file": "sciagent_planA_catchup_manifest.tsv",
+  "start_idx": 0,
+  "batch_size": 68,
+  "shards": 6,
   "concurrency": 3,
   "acr_registry": "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com",
   "acr_namespace": "sciagent-rollout"
