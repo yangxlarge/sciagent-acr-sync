@@ -1,6 +1,10 @@
 name: Sync SciAgent Docker Images to Aliyun ACR (Shanghai)
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "trigger.json"
   workflow_dispatch:
     inputs:
       manifest_file:
@@ -37,20 +41,41 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.make-matrix.outputs.matrix }}
+      manifest_file: ${{ steps.make-matrix.outputs.manifest_file }}
+      acr_registry: ${{ steps.make-matrix.outputs.acr_registry }}
+      acr_namespace: ${{ steps.make-matrix.outputs.acr_namespace }}
+      concurrency: ${{ steps.make-matrix.outputs.concurrency }}
     steps:
+      - name: Checkout trigger config
+        uses: actions/checkout@v4
+
       - name: Compute parallel shard ranges
         id: make-matrix
         env:
-          START_IDX: ${{ inputs.start_idx }}
-          BATCH_SIZE: ${{ inputs.batch_size }}
-          SHARDS: ${{ inputs.shards }}
+          EVENT_NAME: ${{ github.event_name }}
+          IN_MANIFEST: ${{ inputs.manifest_file }}
+          IN_START: ${{ inputs.start_idx }}
+          IN_BATCH: ${{ inputs.batch_size }}
+          IN_SHARDS: ${{ inputs.shards }}
+          IN_REG: ${{ inputs.acr_registry }}
+          IN_NS: ${{ inputs.acr_namespace }}
+          IN_CONC: ${{ inputs.concurrency }}
         run: |
           python3 - <<'PY'
           import json, math, os
+          from pathlib import Path
 
-          start = max(0, int(os.environ["START_IDX"]))
-          total = max(1, int(os.environ["BATCH_SIZE"]))
-          shards = max(1, min(15, int(os.environ["SHARDS"])))
+          cfg = {}
+          if os.environ.get("EVENT_NAME") == "push" and Path("trigger.json").exists():
+              cfg = json.loads(Path("trigger.json").read_text(encoding="utf-8"))
+
+          manifest_file = str(cfg.get("manifest_file") or os.environ.get("IN_MANIFEST") or "sciagent_top300_sync_manifest.tsv")
+          start = max(0, int(cfg.get("start_idx", os.environ.get("IN_START") or 0)))
+          total = max(1, int(cfg.get("batch_size", os.environ.get("IN_BATCH") or 300)))
+          shards = max(1, min(15, int(cfg.get("shards", os.environ.get("IN_SHARDS") or 10))))
+          acr_reg = str(cfg.get("acr_registry") or os.environ.get("IN_REG") or "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com")
+          acr_ns = str(cfg.get("acr_namespace") or os.environ.get("IN_NS") or "sciagent-rollout")
+          conc = str(cfg.get("concurrency", os.environ.get("IN_CONC") or 3))
 
           per = math.ceil(total / shards)
           entries = []
@@ -63,9 +88,14 @@ jobs:
               entries.append({"shard": i, "start": s, "count": cnt, "end": s + cnt - 1})
 
           payload = json.dumps(entries)
+          print(f"Event={os.environ.get('EVENT_NAME')} manifest={manifest_file} start={start} total={total} shards={len(entries)} conc={conc}")
           print("Shard plan:", payload)
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
               f.write(f"matrix={payload}\n")
+              f.write(f"manifest_file={manifest_file}\n")
+              f.write(f"acr_registry={acr_reg}\n")
+              f.write(f"acr_namespace={acr_ns}\n")
+              f.write(f"concurrency={conc}\n")
           PY
 
   sync-shard:
@@ -92,7 +122,7 @@ jobs:
 
       - name: Login to Aliyun ACR (and optional Docker Hub)
         env:
-          ACR_REG: ${{ inputs.acr_registry }}
+          ACR_REG: ${{ needs.plan.outputs.acr_registry }}
           ACR_USER: ${{ secrets.ACR_USERNAME }}
           ACR_PASS: ${{ secrets.ACR_PASSWORD }}
           DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -115,11 +145,11 @@ jobs:
 
       - name: Stream-copy shard to Aliyun ACR
         env:
-          MANIFEST: ${{ inputs.manifest_file }}
+          MANIFEST: ${{ needs.plan.outputs.manifest_file }}
           START_IDX: ${{ matrix.start }}
           BATCH_SIZE: ${{ matrix.count }}
-          ACR_REG: ${{ inputs.acr_registry }}
-          ACR_NS: ${{ secrets.ACR_NAMESPACE || inputs.acr_namespace }}
-          CONCURRENCY: ${{ inputs.concurrency }}
+          ACR_REG: ${{ needs.plan.outputs.acr_registry }}
+          ACR_NS: ${{ secrets.ACR_NAMESPACE || needs.plan.outputs.acr_namespace }}
+          CONCURRENCY: ${{ needs.plan.outputs.concurrency }}
         run: |
           python3 sync_batch.py
