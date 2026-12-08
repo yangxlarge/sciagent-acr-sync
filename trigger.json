@@ -1,8 +1,8 @@
 {
-  "run_id": "top300-10shards-wave1-20261208",
-  "manifest_file": "sciagent_top300_sync_manifest.tsv",
-  "start_idx": 50,
-  "batch_size": 250,
+  "run_id": "planA-wave1-idx300-599-20261209",
+  "manifest_file": "sciagent_planA_1300_sync_manifest.tsv",
+  "start_idx": 300,
+  "batch_size": 300,
   "shards": 10,
   "concurrency": 3,
   "acr_registry": "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com",
