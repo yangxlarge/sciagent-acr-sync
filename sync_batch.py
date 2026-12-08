@@ -15,7 +15,9 @@ def main() -> None:
     start = int(os.environ["START_IDX"])
     batch = int(os.environ["BATCH_SIZE"])
     reg = os.environ["ACR_REG"].strip().rstrip("/")
-    ns = os.environ["ACR_NS"].strip("/")
+    ns = (os.environ.get("ACR_NS") or "sciagent-rollout").strip("/")
+    if not ns:
+        ns = "sciagent-rollout"
     workers = int(os.environ["CONCURRENCY"])
 
     rows: list[dict[str, str]] = []

@@ -19,6 +19,10 @@ on:
         description: "Aliyun ACR public registry host"
         required: true
         default: "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com"
+      acr_namespace:
+        description: "Aliyun ACR namespace"
+        required: true
+        default: "sciagent-rollout"
       concurrency:
         description: "Parallel crane copy workers (2-4 recommended)"
         required: true
@@ -50,7 +54,13 @@ jobs:
           DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           set -euo pipefail
-          echo "$ACR_PASS" | crane auth login "$ACR_REG" -u "$ACR_USER" --password-stdin
+          USER_EFF="${ACR_USER:-xlarge}"
+          if [ -z "${ACR_PASS:-}" ]; then
+            echo "ERROR: Secret ACR_PASSWORD is empty! Check Settings -> Secrets -> Actions -> ACR_PASSWORD."
+            exit 1
+          fi
+          echo "Logging into ${ACR_REG} as ${USER_EFF}..."
+          echo "$ACR_PASS" | crane auth login "$ACR_REG" -u "$USER_EFF" --password-stdin
           if [ -n "${DH_USER:-}" ] && [ -n "${DH_TOKEN:-}" ]; then
             echo "$DH_TOKEN" | crane auth login index.docker.io -u "$DH_USER" --password-stdin
             echo "Logged into Docker Hub (higher pull quota)."
@@ -64,7 +74,7 @@ jobs:
           START_IDX: ${{ inputs.start_idx }}
           BATCH_SIZE: ${{ inputs.batch_size }}
           ACR_REG: ${{ inputs.acr_registry }}
-          ACR_NS: ${{ secrets.ACR_NAMESPACE }}
+          ACR_NS: ${{ secrets.ACR_NAMESPACE || inputs.acr_namespace }}
           CONCURRENCY: ${{ inputs.concurrency }}
         run: |
           python3 sync_batch.py
