@@ -8,13 +8,17 @@ on:
         required: true
         default: "sciagent_top300_sync_manifest.tsv"
       start_idx:
-        description: "Start row index (0-based, inclusive)"
+        description: "Start row index (0-based, inclusive; cached ACR tags auto-skip)"
         required: true
         default: "0"
       batch_size:
-        description: "Number of images to sync (first test: 5 for all 5 smoke pools; then 30-50)"
+        description: "Total images in this run (e.g. 300 for full Top-300; cached auto-skip)"
         required: true
-        default: "5"
+        default: "300"
+      shards:
+        description: "Parallel GitHub runner shards (1-15; 10 recommended = ~8-10x faster)"
+        required: true
+        default: "10"
       acr_registry:
         description: "Aliyun ACR public registry host"
         required: true
@@ -24,14 +28,55 @@ on:
         required: true
         default: "sciagent-rollout"
       concurrency:
-        description: "Parallel crane copy workers (2-4 recommended)"
+        description: "Parallel crane copy workers per shard (2-3 recommended)"
         required: true
         default: "3"
 
 jobs:
-  sync-batch:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.make-matrix.outputs.matrix }}
+    steps:
+      - name: Compute parallel shard ranges
+        id: make-matrix
+        env:
+          START_IDX: ${{ inputs.start_idx }}
+          BATCH_SIZE: ${{ inputs.batch_size }}
+          SHARDS: ${{ inputs.shards }}
+        run: |
+          python3 - <<'PY'
+          import json, math, os
+
+          start = max(0, int(os.environ["START_IDX"]))
+          total = max(1, int(os.environ["BATCH_SIZE"]))
+          shards = max(1, min(15, int(os.environ["SHARDS"])))
+
+          per = math.ceil(total / shards)
+          entries = []
+          for i in range(shards):
+              s = start + i * per
+              rem = (start + total) - s
+              if rem <= 0:
+                  break
+              cnt = min(per, rem)
+              entries.append({"shard": i, "start": s, "count": cnt, "end": s + cnt - 1})
+
+          payload = json.dumps(entries)
+          print("Shard plan:", payload)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"matrix={payload}\n")
+          PY
+
+  sync-shard:
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.matrix) }}
+    name: "Shard ${{ matrix.shard }} (idx ${{ matrix.start }}..${{ matrix.end }})"
     steps:
       - name: Checkout manifest
         uses: actions/checkout@v4
@@ -65,14 +110,14 @@ jobs:
             echo "$DH_TOKEN" | crane auth login index.docker.io -u "$DH_USER" --password-stdin
             echo "Logged into Docker Hub (higher pull quota)."
           else
-            echo "Using anonymous Docker Hub pull (recommended <= 50 images per 6h)."
+            echo "Using anonymous Docker Hub pull (independent IP per shard)."
           fi
 
-      - name: Stream-copy batch to Aliyun ACR
+      - name: Stream-copy shard to Aliyun ACR
         env:
           MANIFEST: ${{ inputs.manifest_file }}
-          START_IDX: ${{ inputs.start_idx }}
-          BATCH_SIZE: ${{ inputs.batch_size }}
+          START_IDX: ${{ matrix.start }}
+          BATCH_SIZE: ${{ matrix.count }}
           ACR_REG: ${{ inputs.acr_registry }}
           ACR_NS: ${{ secrets.ACR_NAMESPACE || inputs.acr_namespace }}
           CONCURRENCY: ${{ inputs.concurrency }}

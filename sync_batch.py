@@ -44,7 +44,7 @@ def main() -> None:
         if chk.returncode == 0 and chk.stdout.strip().startswith("sha256:"):
             return (r["idx"], "cached", dst)
         last_err = ""
-        for attempt in range(1, 4):
+        for attempt in range(1, 6):
             t0 = time.time()
             p = subprocess.run(
                 ["crane", "copy", "--platform", "linux/amd64", src, dst],
@@ -54,7 +54,7 @@ def main() -> None:
             if p.returncode == 0:
                 return (r["idx"], f"copied({time.time() - t0:.1f}s)", dst)
             last_err = (p.stderr or p.stdout).strip().replace("\n", " | ")[-240:]
-            time.sleep(5 * attempt)
+            time.sleep(8 * attempt)
         return (r["idx"], f"FAILED: {last_err}", dst)
 
     ok, fail = 0, 0
