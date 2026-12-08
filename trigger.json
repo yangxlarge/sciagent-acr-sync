@@ -1,7 +1,7 @@
 {
-  "run_id": "planA-wave1-idx300-599-20261209",
+  "run_id": "planA-wave2-idx600-899-20261209",
   "manifest_file": "sciagent_planA_1300_sync_manifest.tsv",
-  "start_idx": 300,
+  "start_idx": 600,
   "batch_size": 300,
   "shards": 10,
   "concurrency": 3,
