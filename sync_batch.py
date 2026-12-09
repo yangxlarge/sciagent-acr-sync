@@ -32,8 +32,8 @@ except ImportError:
     import requests
 
 
-CHUNK_SIZE = 4 * 1024 * 1024  # 4 MB per PATCH chunk (empirically 3.9 MB/s; 8 MB stalls on ACR)
-ROTATE_CHUNKS = 5             # Fresh TCP socket every 5 chunks (20 MB < 28 MB per-flow shaper)
+CHUNK_SIZE = 4 * 1024 * 1024  # 4 MB per PATCH chunk (proven zero-error cross-Pacific up to 2.04 MB/s)
+ROTATE_CHUNKS = 15            # Keep fast ECMP sockets up to 60 MB; slow sockets (>12s/chunk) rotate immediately
 MANIFEST_ACCEPT = ", ".join([
     "application/vnd.docker.distribution.manifest.v2+json",
     "application/vnd.oci.image.manifest.v1+json",
@@ -255,7 +255,7 @@ def upload_blob_chunked(
                             "Content-Length": str(len(chunk)),
                         }
                         ct0 = time.time()
-                        pr = up_sess.patch(loc, data=chunk, headers=hdrs, timeout=(60, 120))
+                        pr = up_sess.patch(loc, data=chunk, headers=hdrs, timeout=(90, 180))
                         if pr.status_code == 401:
                             tok = TOKENS.get(sess, reg, full_repo, acr_auth, force=True, actions="pull,push")
                             continue
