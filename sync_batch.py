@@ -207,11 +207,14 @@ def upload_blob_chunked(
     path: Path,
     acr_auth: str | None,
     verbose: bool = False,
+    max_blob_s: float = 1200.0,
 ) -> float:
     total_size = path.stat().st_size
     t_start = time.time()
 
     for session_try in range(1, 2 if verbose else 4):
+        if time.time() - t_start > max_blob_s:
+            raise RuntimeError(f"blob wall-clock limit ({max_blob_s:.0f}s) exceeded for {digest[:19]}")
         tok = TOKENS.get(sess, reg, full_repo, acr_auth, force=(session_try > 1), actions="pull,push")
         base_url = f"https://{reg}/v2/{full_repo}/blobs/uploads/"
         try:
@@ -240,6 +243,9 @@ def upload_blob_chunked(
 
         with path.open("rb") as f:
             while offset < total_size:
+                if time.time() - t_start > max_blob_s:
+                    up_sess.close()
+                    raise RuntimeError(f"blob wall-clock limit ({max_blob_s:.0f}s) exceeded at {offset}/{total_size}")
                 f.seek(offset)
                 chunk = f.read(CHUNK_SIZE)
                 if not chunk:
@@ -449,7 +455,8 @@ def sync_image_chunked(
                 download_blob_to_file(sess, src_reg, src_repo, digest, size, dh_auth, tmp_path)
                 if verbose:
                     print(f"[{r['idx']}] uploading {digest[:19]} ({size/(1024*1024):.2f}MB) in {CHUNK_SIZE//(1024*1024)}MB chunks...", flush=True)
-                upload_blob_chunked(sess, reg, full_repo, digest, tmp_path, acr_auth, verbose=verbose)
+                max_blob_s = 3600.0 if "mimo" in src.lower() else 1200.0
+                upload_blob_chunked(sess, reg, full_repo, digest, tmp_path, acr_auth, verbose=verbose, max_blob_s=max_blob_s)
                 uploaded_mb += size / (1024 * 1024)
             finally:
                 try:
