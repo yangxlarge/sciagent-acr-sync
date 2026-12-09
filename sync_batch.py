@@ -38,9 +38,9 @@ def main() -> None:
         ns = "sciagent-rollout"
     workers = max(1, int(os.environ["CONCURRENCY"]))
     is_mimo = "mimo" in manifest.lower()
-    # Progressive per-attempt timeouts: fast-fail dead cross-Pacific sockets so already-uploaded layers
-    # resume immediately on the next attempt; GODEBUG=http2client=0 avoids Go HTTP/2 + Aliyun SLB stalls.
-    timeouts = [240, 360, 480, 600, 720] if is_mimo else [60, 90, 120, 180, 240]
+    # Cross-Pacific US->Shanghai single-TCP throughput is ~350-500 KB/s (BDP-limited), so a 131 MB blob
+    # legitimately takes 5-7 min and a 1 GB MiMo blob takes 35-45 min. Never kill healthy uploads early!
+    timeouts = [2400, 3000, 3600] if is_mimo else [900, 1200, 1800]
     crane_env = os.environ.copy()
     crane_env["GODEBUG"] = "http2client=0"
 
@@ -65,7 +65,7 @@ def main() -> None:
         print("No rows matched the requested index range.", flush=True)
         return
 
-    if len(rows) == 1:
+    if os.environ.get("DIAG_MODE") == "1" and len(rows) == 1:
         r = rows[0]
         src = r["source_image"]
         dst = f"{reg}/{ns}/{r['acr_repo']}:{r['acr_tag']}"
