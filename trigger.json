@@ -1,8 +1,8 @@
 {
-  "wave": "supp-wave2d_tmax",
+  "wave": "supp-wave2e_tmax",
   "manifest_file": "sciagent_supp_tmax.tsv",
-  "start_idx": 4620,
-  "batch_size": 1540,
+  "start_idx": 6160,
+  "batch_size": 1509,
   "shards": 20,
   "concurrency": 3,
   "acr_registry": "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com",
