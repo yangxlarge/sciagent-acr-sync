@@ -1,10 +1,10 @@
 {
-  "run_id": "planA-catchup-68-20261209",
-  "manifest_file": "sciagent_planA_catchup_manifest.tsv",
+  "wave": "supp-wave1-termigen-899",
+  "manifest_file": "sciagent_supp_termigen.tsv",
   "start_idx": 0,
-  "batch_size": 68,
-  "shards": 6,
-  "concurrency": 3,
+  "batch_size": 899,
+  "shards": 12,
+  "concurrency": 2,
   "acr_registry": "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com",
   "acr_namespace": "sciagent-rollout"
 }
