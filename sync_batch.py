@@ -32,7 +32,7 @@ except ImportError:
     import requests
 
 
-CHUNK_SIZE = 4 * 1024 * 1024  # 4 MB per PATCH chunk (~8-12s cross-Pacific)
+CHUNK_SIZE = 8 * 1024 * 1024  # 8 MB per PATCH chunk (well under ~28 MB per-TCP-flow shaper)
 MANIFEST_ACCEPT = ", ".join([
     "application/vnd.docker.distribution.manifest.v2+json",
     "application/vnd.oci.image.manifest.v1+json",
@@ -240,15 +240,17 @@ def upload_blob_chunked(
 
                 for c_try in range(1, 5):
                     try:
-                        # Use a fresh connection per chunk if retrying after a drop
+                        # Force a fresh TCP socket per 8 MB chunk: cross-Pacific shaper throttles
+                        # single long-lived TCP flows after ~28 MB from ~3.5 MB/s down to 0.06 MB/s.
                         hdrs = {
                             "Authorization": f"Bearer {tok}",
                             "Content-Type": "application/octet-stream",
                             "Content-Range": f"{offset}-{end}",
                             "Content-Length": str(len(chunk)),
+                            "Connection": "close",
                         }
                         ct0 = time.time()
-                        pr = sess.patch(loc, data=chunk, headers=hdrs, timeout=(15, 120))
+                        pr = requests.patch(loc, data=chunk, headers=hdrs, timeout=(60, 120))
                         if pr.status_code == 401:
                             tok = TOKENS.get(sess, reg, full_repo, acr_auth, force=True, actions="pull,push")
                             continue
