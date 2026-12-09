@@ -38,7 +38,11 @@ def main() -> None:
         ns = "sciagent-rollout"
     workers = max(1, int(os.environ["CONCURRENCY"]))
     is_mimo = "mimo" in manifest.lower()
-    copy_timeout = 720 if is_mimo else 360
+    # Progressive per-attempt timeouts: fast-fail dead cross-Pacific sockets so already-uploaded layers
+    # resume immediately on the next attempt; GODEBUG=http2client=0 avoids Go HTTP/2 + Aliyun SLB stalls.
+    timeouts = [240, 360, 480, 600, 720] if is_mimo else [60, 90, 120, 180, 240]
+    crane_env = os.environ.copy()
+    crane_env["GODEBUG"] = "http2client=0"
 
     rows: list[dict[str, str]] = []
     with open(manifest, encoding="utf-8") as f:
@@ -54,7 +58,7 @@ def main() -> None:
 
     print(
         f"Syncing {len(rows)} images (idx {start}..{start + batch - 1}) -> {reg}/{ns}/... "
-        f"(workers={workers}, timeout={copy_timeout}s)",
+        f"(workers={workers}, timeouts={timeouts}, http2=off)",
         flush=True,
     )
     if not rows:
@@ -72,7 +76,7 @@ def main() -> None:
         if r["acr_tag"] in existing.get(r["acr_repo"], set()):
             return (r["idx"], "cached", dst)
         last_err = ""
-        for attempt in range(1, 5):
+        for attempt, copy_timeout in enumerate(timeouts, 1):
             t0 = time.time()
             try:
                 p = subprocess.run(
@@ -80,20 +84,21 @@ def main() -> None:
                     capture_output=True,
                     text=True,
                     timeout=copy_timeout,
+                    env=crane_env,
                 )
             except subprocess.TimeoutExpired:
                 last_err = f"timeout({copy_timeout}s)"
-                print(f"[{r['idx']}] retry {attempt}/4: {last_err}", flush=True)
-                time.sleep(5 * attempt + random.uniform(0.5, 2.5))
+                print(f"[{r['idx']}] retry {attempt}/{len(timeouts)}: {last_err}", flush=True)
+                time.sleep(3 * attempt + random.uniform(0.5, 2.0))
                 continue
             if p.returncode == 0:
                 return (r["idx"], f"copied({time.time() - t0:.1f}s)", dst)
             last_err = (p.stderr or p.stdout).strip().replace("\n", " | ")[-240:]
             if "MANIFEST_UNKNOWN" in last_err or "NAME_UNKNOWN" in last_err or "404" in last_err:
                 return (r["idx"], f"FAILED_404: {last_err}", dst)
-            print(f"[{r['idx']}] retry {attempt}/4: {last_err}", flush=True)
-            backoff = (12 if "TOOMANYREQUESTS" in last_err or "429" in last_err else 6) * attempt
-            time.sleep(backoff + random.uniform(1.0, 4.0))
+            print(f"[{r['idx']}] retry {attempt}/{len(timeouts)}: {last_err}", flush=True)
+            backoff = (12 if "TOOMANYREQUESTS" in last_err or "429" in last_err else 5) * attempt
+            time.sleep(backoff + random.uniform(1.0, 3.0))
         return (r["idx"], f"FAILED: {last_err}", dst)
 
     ok, cached, fail = 0, 0, 0
