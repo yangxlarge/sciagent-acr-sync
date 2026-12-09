@@ -32,7 +32,7 @@ except ImportError:
     import requests
 
 
-CHUNK_SIZE = 8 * 1024 * 1024  # 8 MB per PATCH chunk
+CHUNK_SIZE = 4 * 1024 * 1024  # 4 MB per PATCH chunk (~8-12s cross-Pacific)
 MANIFEST_ACCEPT = ", ".join([
     "application/vnd.docker.distribution.manifest.v2+json",
     "application/vnd.oci.image.manifest.v1+json",
@@ -209,7 +209,7 @@ def upload_blob_chunked(
     total_size = path.stat().st_size
     t_start = time.time()
 
-    for session_try in range(1, 4):
+    for session_try in range(1, 2 if verbose else 4):
         tok = TOKENS.get(sess, reg, full_repo, acr_auth, force=(session_try > 1), actions="pull,push")
         base_url = f"https://{reg}/v2/{full_repo}/blobs/uploads/"
         r = sess.post(base_url, headers={"Authorization": f"Bearer {tok}"}, timeout=30)
@@ -223,6 +223,8 @@ def upload_blob_chunked(
             continue
 
         loc = urljoin(base_url, r.headers["Location"])
+        if verbose:
+            print(f"  POST init HTTP {r.status_code} loc={loc.split('?')[0]} (has_q={'?' in loc})", flush=True)
         offset = 0
         session_failed = False
 
@@ -277,11 +279,17 @@ def upload_blob_chunked(
                             last_err = f"HTTP 416 (status={sr.status_code})"
                             break
                         if pr.status_code in (404, 400):
-                            last_err = f"HTTP {pr.status_code}: {pr.text[:140]}"
+                            last_err = f"HTTP {pr.status_code} ({time.time()-ct0:.1f}s): {pr.text[:140]}"
+                            if verbose:
+                                print(f"  chunk {offset} try {c_try}: {last_err}", flush=True)
                             break
-                        last_err = f"HTTP {pr.status_code}: {pr.text[:140]}"
+                        last_err = f"HTTP {pr.status_code} ({time.time()-ct0:.1f}s): {pr.text[:140]}"
+                        if verbose:
+                            print(f"  chunk {offset} try {c_try}: {last_err}", flush=True)
                     except Exception as e:
-                        last_err = str(e)[:160]
+                        last_err = f"EXC ({time.time()-ct0:.1f}s): {str(e)[:160]}"
+                        if verbose:
+                            print(f"  chunk {offset} try {c_try}: {last_err}", flush=True)
                         # Check whether the chunk actually completed on server before retrying
                         try:
                             sr = sess.get(loc, headers={"Authorization": f"Bearer {tok}"}, timeout=15)
@@ -479,7 +487,7 @@ def main() -> None:
         if r["acr_tag"] in existing.get(r["acr_repo"], set()):
             return (r["idx"], "cached", dst)
         last_err = ""
-        for attempt in range(1, 4):
+        for attempt in range(1, 2 if verbose_small else 4):
             try:
                 return sync_image_chunked(r, reg, ns, acr_auth, dh_auth, verbose=verbose_small)
             except Exception as e:
