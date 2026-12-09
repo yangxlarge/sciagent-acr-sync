@@ -1,13 +1,30 @@
 #!/usr/bin/env python3
-"""Stream-copy a slice of Docker Hub images to Aliyun ACR via `crane copy` (zero unpack)."""
+"""Stream-copy a slice of Docker Hub images to Aliyun ACR via `crane copy` (zero unpack).
+
+Upgraded for multi-thousand-image waves:
+- Pre-fetches existing tags per ACR repo via `crane ls` (fast O(1) cache skip)
+- Jittered exponential backoff on transient 429/5xx registry throttling
+"""
 
 from __future__ import annotations
 
 import concurrent.futures
 import os
+import random
 import subprocess
 import sys
 import time
+
+
+def list_existing_tags(reg: str, ns: str, repos: set[str]) -> dict[str, set[str]]:
+    existing: dict[str, set[str]] = {}
+    for repo in sorted(repos):
+        p = subprocess.run(["crane", "ls", f"{reg}/{ns}/{repo}"], capture_output=True, text=True)
+        if p.returncode == 0:
+            existing[repo] = {ln.strip() for ln in p.stdout.splitlines() if ln.strip()}
+        else:
+            existing[repo] = set()
+    return existing
 
 
 def main() -> None:
@@ -37,14 +54,18 @@ def main() -> None:
         print("No rows matched the requested index range.", flush=True)
         return
 
+    repos = {r["acr_repo"] for r in rows}
+    existing = list_existing_tags(reg, ns, repos)
+    already = sum(1 for r in rows if r["acr_tag"] in existing.get(r["acr_repo"], set()))
+    print(f"Pre-check across {len(repos)} ACR repos: {already}/{len(rows)} already cached.", flush=True)
+
     def sync_one(r: dict[str, str]) -> tuple[str, str, str]:
         src = r["source_image"]
         dst = f"{reg}/{ns}/{r['acr_repo']}:{r['acr_tag']}"
-        chk = subprocess.run(["crane", "digest", dst], capture_output=True, text=True)
-        if chk.returncode == 0 and chk.stdout.strip().startswith("sha256:"):
+        if r["acr_tag"] in existing.get(r["acr_repo"], set()):
             return (r["idx"], "cached", dst)
         last_err = ""
-        for attempt in range(1, 6):
+        for attempt in range(1, 7):
             t0 = time.time()
             p = subprocess.run(
                 ["crane", "copy", "--platform", "linux/amd64", src, dst],
@@ -54,19 +75,27 @@ def main() -> None:
             if p.returncode == 0:
                 return (r["idx"], f"copied({time.time() - t0:.1f}s)", dst)
             last_err = (p.stderr or p.stdout).strip().replace("\n", " | ")[-240:]
-            time.sleep(8 * attempt)
+            if "MANIFEST_UNKNOWN" in last_err or "NAME_UNKNOWN" in last_err or "404" in last_err:
+                return (r["idx"], f"FAILED_404: {last_err}", dst)
+            backoff = (12 if "TOOMANYREQUESTS" in last_err or "429" in last_err else 6) * attempt
+            time.sleep(backoff + random.uniform(1.0, 4.0))
         return (r["idx"], f"FAILED: {last_err}", dst)
 
-    ok, fail = 0, 0
+    ok, cached, fail = 0, 0, 0
     t_all = time.time()
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
         for idx, status, dst in ex.map(sync_one, rows):
-            print(f"[{idx}] {status} -> {dst}", flush=True)
-            if status.startswith("FAILED"):
+            if status == "cached":
+                cached += 1
+                ok += 1
+            elif status.startswith("FAILED"):
                 fail += 1
+                print(f"[{idx}] {status} -> {dst}", flush=True)
             else:
                 ok += 1
-    print(f"Batch complete in {time.time() - t_all:.1f}s: ok={ok}, fail={fail}", flush=True)
+                if ok % 5 == 0 or (ok + fail) == len(rows):
+                    print(f"[{idx}] {status} ({ok}/{len(rows)} ok, {fail} fail) -> {dst}", flush=True)
+    print(f"Batch complete in {time.time() - t_all:.1f}s: ok={ok} (cached={cached}), fail={fail}", flush=True)
     if fail:
         sys.exit(1)
 

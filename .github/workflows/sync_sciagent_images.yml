@@ -20,9 +20,9 @@ on:
         required: true
         default: "300"
       shards:
-        description: "Parallel GitHub runner shards (1-15; 10 recommended = ~8-10x faster)"
+        description: "Parallel GitHub runner shards (1-20; 12-20 recommended on Public repo)"
         required: true
-        default: "10"
+        default: "12"
       acr_registry:
         description: "Aliyun ACR public registry host"
         required: true
@@ -72,7 +72,7 @@ jobs:
           manifest_file = str(cfg.get("manifest_file") or os.environ.get("IN_MANIFEST") or "sciagent_top300_sync_manifest.tsv")
           start = max(0, int(cfg.get("start_idx", os.environ.get("IN_START") or 0)))
           total = max(1, int(cfg.get("batch_size", os.environ.get("IN_BATCH") or 300)))
-          shards = max(1, min(15, int(cfg.get("shards", os.environ.get("IN_SHARDS") or 10))))
+          shards = max(1, min(20, int(cfg.get("shards", os.environ.get("IN_SHARDS") or 12))))
           acr_reg = str(cfg.get("acr_registry") or os.environ.get("IN_REG") or "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com")
           acr_ns = str(cfg.get("acr_namespace") or os.environ.get("IN_NS") or "sciagent-rollout")
           conc = str(cfg.get("concurrency", os.environ.get("IN_CONC") or 3))
