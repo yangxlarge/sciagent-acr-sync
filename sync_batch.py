@@ -3,7 +3,8 @@
 
 Upgraded for multi-thousand-image waves:
 - Pre-fetches existing tags per ACR repo via `crane ls` (fast O(1) cache skip)
-- Jittered exponential backoff on transient 429/5xx registry throttling
+- Strict per-attempt timeout (prevents silent cross-Pacific TCP stalls from hanging 20+ min)
+- `as_completed` streaming progress + jittered exponential backoff on transient 429/5xx
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ import time
 def list_existing_tags(reg: str, ns: str, repos: set[str]) -> dict[str, set[str]]:
     existing: dict[str, set[str]] = {}
     for repo in sorted(repos):
-        p = subprocess.run(["crane", "ls", f"{reg}/{ns}/{repo}"], capture_output=True, text=True)
+        p = subprocess.run(["crane", "ls", f"{reg}/{ns}/{repo}"], capture_output=True, text=True, timeout=60)
         if p.returncode == 0:
             existing[repo] = {ln.strip() for ln in p.stdout.splitlines() if ln.strip()}
         else:
@@ -35,7 +36,9 @@ def main() -> None:
     ns = (os.environ.get("ACR_NS") or "sciagent-rollout").strip("/")
     if not ns:
         ns = "sciagent-rollout"
-    workers = int(os.environ["CONCURRENCY"])
+    workers = max(3, int(os.environ["CONCURRENCY"]))
+    is_mimo = "mimo" in manifest.lower()
+    copy_timeout = 600 if is_mimo else 240
 
     rows: list[dict[str, str]] = []
     with open(manifest, encoding="utf-8") as f:
@@ -49,7 +52,11 @@ def main() -> None:
             if start <= idx < start + batch:
                 rows.append(row)
 
-    print(f"Syncing {len(rows)} images (idx {start}..{start + batch - 1}) -> {reg}/{ns}/...", flush=True)
+    print(
+        f"Syncing {len(rows)} images (idx {start}..{start + batch - 1}) -> {reg}/{ns}/... "
+        f"(workers={workers}, timeout={copy_timeout}s)",
+        flush=True,
+    )
     if not rows:
         print("No rows matched the requested index range.", flush=True)
         return
@@ -67,11 +74,17 @@ def main() -> None:
         last_err = ""
         for attempt in range(1, 7):
             t0 = time.time()
-            p = subprocess.run(
-                ["crane", "copy", "--platform", "linux/amd64", src, dst],
-                capture_output=True,
-                text=True,
-            )
+            try:
+                p = subprocess.run(
+                    ["crane", "copy", "--platform", "linux/amd64", src, dst],
+                    capture_output=True,
+                    text=True,
+                    timeout=copy_timeout,
+                )
+            except subprocess.TimeoutExpired:
+                last_err = f"timeout({copy_timeout}s)"
+                time.sleep(5 * attempt + random.uniform(0.5, 2.5))
+                continue
             if p.returncode == 0:
                 return (r["idx"], f"copied({time.time() - t0:.1f}s)", dst)
             last_err = (p.stderr or p.stdout).strip().replace("\n", " | ")[-240:]
@@ -84,7 +97,9 @@ def main() -> None:
     ok, cached, fail = 0, 0, 0
     t_all = time.time()
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
-        for idx, status, dst in ex.map(sync_one, rows):
+        futs = [ex.submit(sync_one, r) for r in rows]
+        for fut in concurrent.futures.as_completed(futs):
+            idx, status, dst = fut.result()
             if status == "cached":
                 cached += 1
                 ok += 1
