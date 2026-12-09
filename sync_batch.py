@@ -32,7 +32,8 @@ except ImportError:
     import requests
 
 
-CHUNK_SIZE = 8 * 1024 * 1024  # 8 MB per PATCH chunk (well under ~28 MB per-TCP-flow shaper)
+CHUNK_SIZE = 4 * 1024 * 1024  # 4 MB per PATCH chunk (empirically 3.9 MB/s; 8 MB stalls on ACR)
+ROTATE_CHUNKS = 5             # Fresh TCP socket every 5 chunks (20 MB < 28 MB per-flow shaper)
 MANIFEST_ACCEPT = ", ".join([
     "application/vnd.docker.distribution.manifest.v2+json",
     "application/vnd.oci.image.manifest.v1+json",
@@ -227,6 +228,8 @@ def upload_blob_chunked(
             print(f"  POST init HTTP {r.status_code} loc={loc.split('?')[0]} (has_q={'?' in loc})", flush=True)
         offset = 0
         session_failed = False
+        chunks_on_sock = 0
+        up_sess = requests.Session()
 
         with path.open("rb") as f:
             while offset < total_size:
@@ -238,19 +241,21 @@ def upload_blob_chunked(
                 chunk_ok = False
                 last_err = ""
 
+                if chunks_on_sock >= ROTATE_CHUNKS:
+                    up_sess.close()
+                    up_sess = requests.Session()
+                    chunks_on_sock = 0
+
                 for c_try in range(1, 5):
                     try:
-                        # Force a fresh TCP socket per 8 MB chunk: cross-Pacific shaper throttles
-                        # single long-lived TCP flows after ~28 MB from ~3.5 MB/s down to 0.06 MB/s.
                         hdrs = {
                             "Authorization": f"Bearer {tok}",
                             "Content-Type": "application/octet-stream",
                             "Content-Range": f"{offset}-{end}",
                             "Content-Length": str(len(chunk)),
-                            "Connection": "close",
                         }
                         ct0 = time.time()
-                        pr = requests.patch(loc, data=chunk, headers=hdrs, timeout=(60, 120))
+                        pr = up_sess.patch(loc, data=chunk, headers=hdrs, timeout=(60, 120))
                         if pr.status_code == 401:
                             tok = TOKENS.get(sess, reg, full_repo, acr_auth, force=True, actions="pull,push")
                             continue
@@ -258,10 +263,14 @@ def upload_blob_chunked(
                             if "Location" in pr.headers:
                                 loc = urljoin(loc, pr.headers["Location"])
                             offset += len(chunk)
+                            chunks_on_sock += 1
                             chunk_ok = True
+                            dt = max(time.time() - ct0, 0.01)
+                            if dt > 12.0:
+                                # Socket started slowing down early; rotate immediately before next chunk
+                                chunks_on_sock = ROTATE_CHUNKS
                             if verbose:
                                 mb = len(chunk) / (1024 * 1024)
-                                dt = max(time.time() - ct0, 0.01)
                                 print(
                                     f"  chunk {offset/(1024*1024):6.1f}/{total_size/(1024*1024):.1f}MB "
                                     f"({mb/dt:.2f} MB/s, {dt:.1f}s)",
@@ -292,6 +301,9 @@ def upload_blob_chunked(
                         last_err = f"EXC ({time.time()-ct0:.1f}s): {str(e)[:160]}"
                         if verbose:
                             print(f"  chunk {offset} try {c_try}: {last_err}", flush=True)
+                        up_sess.close()
+                        up_sess = requests.Session()
+                        chunks_on_sock = 0
                         # Check whether the chunk actually completed on server before retrying
                         try:
                             sr = sess.get(loc, headers={"Authorization": f"Bearer {tok}"}, timeout=15)
@@ -312,6 +324,7 @@ def upload_blob_chunked(
                         print(f"  session {session_try}/3 chunk failed at {offset}: {last_err}", flush=True)
                     session_failed = True
                     break
+        up_sess.close()
 
         if session_failed:
             time.sleep(4 * session_try)
@@ -415,7 +428,7 @@ def sync_image_chunked(
                     print(f"[{r['idx']}] pulling {digest[:19]} ({size/(1024*1024):.2f}MB)...", flush=True)
                 download_blob_to_file(sess, src_reg, src_repo, digest, size, dh_auth, tmp_path)
                 if verbose:
-                    print(f"[{r['idx']}] uploading {digest[:19]} ({size/(1024*1024):.2f}MB) in 8MB chunks...", flush=True)
+                    print(f"[{r['idx']}] uploading {digest[:19]} ({size/(1024*1024):.2f}MB) in {CHUNK_SIZE//(1024*1024)}MB chunks...", flush=True)
                 upload_blob_chunked(sess, reg, full_repo, digest, tmp_path, acr_auth, verbose=verbose)
                 uploaded_mb += size / (1024 * 1024)
             finally:
