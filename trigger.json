@@ -1,7 +1,7 @@
 {
-  "wave": "supp-wave2b_tmax",
+  "wave": "supp-wave2c_tmax",
   "manifest_file": "sciagent_supp_tmax.tsv",
-  "start_idx": 1540,
+  "start_idx": 3080,
   "batch_size": 1540,
   "shards": 20,
   "concurrency": 3,
