@@ -65,6 +65,31 @@ def main() -> None:
         print("No rows matched the requested index range.", flush=True)
         return
 
+    if len(rows) == 1:
+        r = rows[0]
+        src = r["source_image"]
+        dst = f"{reg}/{ns}/{r['acr_repo']}:{r['acr_tag']}"
+        print(f"=== DIAGNOSTIC MODE (1 image): {src} -> {dst} ===", flush=True)
+        t0 = time.time()
+        p1 = subprocess.run(["crane", "pull", "--platform", "linux/amd64", src, "/tmp/img.tar"], capture_output=True, text=True, timeout=180)
+        sz = os.path.getsize("/tmp/img.tar") / (1024**2) if os.path.exists("/tmp/img.tar") else 0
+        print(f"PULL rc={p1.returncode} time={time.time()-t0:.1f}s size={sz:.1f}MB err={(p1.stderr or '')[-300:]}", flush=True)
+        t1 = time.time()
+        proc = subprocess.Popen(["crane", "-v", "push", "/tmp/img.tar", dst], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=crane_env)
+        try:
+            for ln in iter(proc.stdout.readline, ""):
+                if any(k in ln for k in ["-->", "<--", "Error", "error", "WARN", "200", "201", "202", "40", "50", "Location", "Content-Length", "pushed"]):
+                    print(f"[{time.time()-t1:5.1f}s] {ln.rstrip()[:200]}", flush=True)
+                if time.time() - t1 > 120:
+                    print(f"[{time.time()-t1:5.1f}s] DIAG TIMEOUT 120s — killing crane push", flush=True)
+                    proc.kill()
+                    break
+            proc.wait(timeout=10)
+        except Exception as e:
+            print("DIAG ERR:", e, flush=True)
+        print(f"PUSH rc={proc.returncode} time={time.time()-t1:.1f}s", flush=True)
+        return
+
     repos = {r["acr_repo"] for r in rows}
     existing = list_existing_tags(reg, ns, repos)
     already = sum(1 for r in rows if r["acr_tag"] in existing.get(r["acr_repo"], set()))
