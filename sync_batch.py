@@ -122,8 +122,9 @@ class TokenCache:
             r = sess.get(url, headers=hdrs, timeout=20)
             r.raise_for_status()
             tok = r.json().get("token") or r.json().get("access_token")
+        ttl = 180 if reg == "registry-1.docker.io" else 420
         with self._lock:
-            self._cache[key] = (tok, time.time() + 480)
+            self._cache[key] = (tok, time.time() + ttl)
         return tok
 
 
@@ -213,10 +214,16 @@ def upload_blob_chunked(
     for session_try in range(1, 2 if verbose else 4):
         tok = TOKENS.get(sess, reg, full_repo, acr_auth, force=(session_try > 1), actions="pull,push")
         base_url = f"https://{reg}/v2/{full_repo}/blobs/uploads/"
-        r = sess.post(base_url, headers={"Authorization": f"Bearer {tok}"}, timeout=30)
-        if r.status_code == 401:
-            tok = TOKENS.get(sess, reg, full_repo, acr_auth, force=True, actions="pull,push")
-            r = sess.post(base_url, headers={"Authorization": f"Bearer {tok}"}, timeout=30)
+        try:
+            r = requests.post(base_url, headers={"Authorization": f"Bearer {tok}", "Connection": "close"}, timeout=30)
+            if r.status_code == 401:
+                tok = TOKENS.get(sess, reg, full_repo, acr_auth, force=True, actions="pull,push")
+                r = requests.post(base_url, headers={"Authorization": f"Bearer {tok}", "Connection": "close"}, timeout=30)
+        except Exception as e:
+            if session_try == 3:
+                raise RuntimeError(f"POST upload init exc: {e}") from e
+            time.sleep(5 * session_try)
+            continue
         if r.status_code not in (200, 202):
             if session_try == 3:
                 raise RuntimeError(f"POST upload init HTTP {r.status_code}: {r.text[:160]}")
@@ -330,12 +337,18 @@ def upload_blob_chunked(
             time.sleep(4 * session_try)
             continue
 
-        # Finalize blob with PUT ?digest=...
+        # Finalize blob with PUT ?digest=... (fresh connection avoids stale keep-alive BrokenPipeError)
         sep = "&" if "?" in loc else "?"
         put_url = f"{loc}{sep}digest={digest}"
         for p_try in range(1, 4):
             tok = TOKENS.get(sess, reg, full_repo, acr_auth, force=(p_try > 1), actions="pull,push")
-            fr = sess.put(put_url, headers={"Authorization": f"Bearer {tok}", "Content-Length": "0"}, timeout=60)
+            try:
+                fr = requests.put(put_url, headers={"Authorization": f"Bearer {tok}", "Content-Length": "0", "Connection": "close"}, timeout=60)
+            except Exception as e:
+                if p_try == 3:
+                    raise RuntimeError(f"PUT finalize exc: {e}") from e
+                time.sleep(3 * p_try)
+                continue
             if fr.status_code in (200, 201):
                 KNOWN_BLOBS.add((full_repo, digest))
                 return time.time() - t_start
@@ -366,13 +379,20 @@ def sync_image_chunked(
     sess = requests.Session()
     t0 = time.time()
 
-    # 1. Fetch source manifest (resolve amd64 if multi-arch index)
+    # 1. Fetch source manifest (resolve amd64 if multi-arch index; auto-refresh on 401)
     src_tok = TOKENS.get(sess, src_reg, src_repo, dh_auth, actions="pull")
     mr = sess.get(
         f"https://{src_reg}/v2/{src_repo}/manifests/{src_tag}",
         headers={"Authorization": f"Bearer {src_tok}", "Accept": MANIFEST_ACCEPT},
         timeout=30,
     )
+    if mr.status_code == 401:
+        src_tok = TOKENS.get(sess, src_reg, src_repo, dh_auth, force=True, actions="pull")
+        mr = sess.get(
+            f"https://{src_reg}/v2/{src_repo}/manifests/{src_tag}",
+            headers={"Authorization": f"Bearer {src_tok}", "Accept": MANIFEST_ACCEPT},
+            timeout=30,
+        )
     if mr.status_code == 404:
         return (r["idx"], f"FAILED_404: {src}", dst)
     mr.raise_for_status()
@@ -437,21 +457,27 @@ def sync_image_chunked(
                 except Exception:
                     pass
 
-    # 3. PUT manifest
-    for m_try in range(1, 4):
+    # 3. PUT manifest (fresh connection avoids stale keep-alive BrokenPipeError after long blob uploads)
+    for m_try in range(1, 5):
         tok = TOKENS.get(sess, reg, full_repo, acr_auth, force=(m_try > 1), actions="pull,push")
-        pr = sess.put(
-            f"https://{reg}/v2/{full_repo}/manifests/{acr_tag}",
-            data=mf_bytes,
-            headers={"Authorization": f"Bearer {tok}", "Content-Type": mf_ct},
-            timeout=60,
-        )
+        try:
+            pr = requests.put(
+                f"https://{reg}/v2/{full_repo}/manifests/{acr_tag}",
+                data=mf_bytes,
+                headers={"Authorization": f"Bearer {tok}", "Content-Type": mf_ct, "Connection": "close"},
+                timeout=60,
+            )
+        except Exception as e:
+            if m_try == 4:
+                raise RuntimeError(f"PUT manifest exc: {e}") from e
+            time.sleep(3 * m_try)
+            continue
         if pr.status_code in (200, 201):
             dt = time.time() - t0
             return (r["idx"], f"copied({dt:.1f}s, ul={uploaded_mb:.1f}MB, dedup={dedup_cnt}/{len(blobs)})", dst)
         if pr.status_code == 401:
             continue
-        if m_try == 3:
+        if m_try == 4:
             raise RuntimeError(f"PUT manifest HTTP {pr.status_code}: {pr.text[:200]}")
         time.sleep(3 * m_try)
     raise RuntimeError("PUT manifest exhausted retries")
