@@ -265,6 +265,7 @@ def upload_blob_chunked(
         if verbose:
             print(f"  POST init HTTP {r.status_code} loc={loc.split('?')[0]} (has_q={'?' in loc})", flush=True)
         offset = 0
+        next_log_mb = 256
         session_failed = False
         chunks_on_sock = 0
         up_sess = requests.Session()
@@ -317,6 +318,14 @@ def upload_blob_chunked(
                                     f"({mb/dt:.2f} MB/s, {dt:.1f}s)",
                                     flush=True,
                                 )
+                            elif total_size >= 256 * 1024 * 1024 and offset >= next_log_mb * 1024 * 1024:
+                                el = max(time.time() - t_start, 0.1)
+                                print(
+                                    f"  blob {digest[:16]} {offset/(1024*1024):.0f}/{total_size/(1024*1024):.0f}MB "
+                                    f"(avg {offset/(1024*1024)/el:.2f} MB/s, {el:.0f}s, sess={session_try})",
+                                    flush=True,
+                                )
+                                next_log_mb += 256
                             break
                         if pr.status_code == 416:
                             # Range already partially/fully applied on server; query upload status
@@ -361,8 +370,11 @@ def upload_blob_chunked(
                     time.sleep(3 * c_try + random.uniform(0.5, 2.0))
 
                 if not chunk_ok:
-                    if verbose:
-                        print(f"  session {session_try}/3 chunk failed at {offset}: {last_err}", flush=True)
+                    print(
+                        f"  blob {digest[:16]} session {session_try}/3 failed at "
+                        f"{offset/(1024*1024):.1f}/{total_size/(1024*1024):.1f}MB ({time.time()-t_start:.0f}s): {last_err}",
+                        flush=True,
+                    )
                     session_failed = True
                     break
         up_sess.close()
