@@ -267,7 +267,8 @@ def upload_blob_chunked(
         offset = 0
         next_log_mb = 256
         session_failed = False
-        chunks_on_sock = 0
+        bytes_on_sock = 0
+        cur_chunk_size = (24 * 1024 * 1024) if total_size >= 512 * 1024 * 1024 else CHUNK_SIZE
         up_sess = requests.Session()
 
         with path.open("rb") as f:
@@ -275,20 +276,22 @@ def upload_blob_chunked(
                 if time.time() - t_start > max_blob_s:
                     up_sess.close()
                     raise RuntimeError(f"blob wall-clock limit ({max_blob_s:.0f}s) exceeded at {offset}/{total_size}")
-                f.seek(offset)
-                chunk = f.read(CHUNK_SIZE)
-                if not chunk:
-                    break
-                end = offset + len(chunk) - 1
                 chunk_ok = False
                 last_err = ""
 
-                if chunks_on_sock >= ROTATE_CHUNKS:
+                if bytes_on_sock >= 64 * 1024 * 1024:
                     up_sess.close()
                     up_sess = requests.Session()
-                    chunks_on_sock = 0
+                    bytes_on_sock = 0
 
                 for c_try in range(1, 5):
+                    # Re-read using current adaptive chunk size (steps down 24MB -> 12MB -> 4MB on transient stall)
+                    f.seek(offset)
+                    chunk = f.read(cur_chunk_size)
+                    if not chunk:
+                        chunk_ok = True
+                        break
+                    end = offset + len(chunk) - 1
                     try:
                         hdrs = {
                             "Authorization": f"Bearer {tok}",
@@ -297,7 +300,7 @@ def upload_blob_chunked(
                             "Content-Length": str(len(chunk)),
                         }
                         ct0 = time.time()
-                        pr = up_sess.patch(loc, data=chunk, headers=hdrs, timeout=(90, 180))
+                        pr = up_sess.patch(loc, data=chunk, headers=hdrs, timeout=(90, 240))
                         if pr.status_code == 401:
                             tok = TOKENS.get(sess, reg, full_repo, acr_auth, force=True, actions="pull,push")
                             continue
@@ -305,24 +308,24 @@ def upload_blob_chunked(
                             if "Location" in pr.headers:
                                 loc = urljoin(loc, pr.headers["Location"])
                             offset += len(chunk)
-                            chunks_on_sock += 1
+                            bytes_on_sock += len(chunk)
                             chunk_ok = True
                             dt = max(time.time() - ct0, 0.01)
-                            if dt > 12.0:
+                            mb = len(chunk) / (1024 * 1024)
+                            if (mb / dt) < 0.35:
                                 # Socket started slowing down early; rotate immediately before next chunk
-                                chunks_on_sock = ROTATE_CHUNKS
+                                bytes_on_sock = 64 * 1024 * 1024
                             if verbose:
-                                mb = len(chunk) / (1024 * 1024)
                                 print(
                                     f"  chunk {offset/(1024*1024):6.1f}/{total_size/(1024*1024):.1f}MB "
-                                    f"({mb/dt:.2f} MB/s, {dt:.1f}s)",
+                                    f"({mb/dt:.2f} MB/s, {dt:.1f}s, csz={cur_chunk_size//(1024*1024)}MB)",
                                     flush=True,
                                 )
                             elif total_size >= 256 * 1024 * 1024 and offset >= next_log_mb * 1024 * 1024:
                                 el = max(time.time() - t_start, 0.1)
                                 print(
                                     f"  blob {digest[:16]} {offset/(1024*1024):.0f}/{total_size/(1024*1024):.0f}MB "
-                                    f"(avg {offset/(1024*1024)/el:.2f} MB/s, {el:.0f}s, sess={session_try})",
+                                    f"(avg {offset/(1024*1024)/el:.2f} MB/s, last {mb/dt:.2f} MB/s, {el:.0f}s, csz={cur_chunk_size//(1024*1024)}MB, sess={session_try})",
                                     flush=True,
                                 )
                                 next_log_mb += 256
@@ -348,12 +351,12 @@ def upload_blob_chunked(
                         if verbose:
                             print(f"  chunk {offset} try {c_try}: {last_err}", flush=True)
                     except Exception as e:
-                        last_err = f"EXC ({time.time()-ct0:.1f}s): {str(e)[:160]}"
+                        last_err = f"EXC ({time.time()-ct0:.1f}s, csz={cur_chunk_size//(1024*1024)}MB): {str(e)[:160]}"
                         if verbose:
                             print(f"  chunk {offset} try {c_try}: {last_err}", flush=True)
                         up_sess.close()
                         up_sess = requests.Session()
-                        chunks_on_sock = 0
+                        bytes_on_sock = 0
                         # Check whether the chunk actually completed on server before retrying
                         try:
                             sr = requests.get(loc, headers={"Authorization": f"Bearer {tok}", "Connection": "close"}, timeout=20)
@@ -367,6 +370,10 @@ def upload_blob_chunked(
                                     break
                         except Exception:
                             pass
+                        # Step down chunk size if larger chunk stalled mid-flight (24MB -> 12MB -> 4MB)
+                        if cur_chunk_size > CHUNK_SIZE:
+                            cur_chunk_size = max(CHUNK_SIZE, cur_chunk_size // 2)
+                            print(f"  blob {digest[:16]} stepping down chunk size -> {cur_chunk_size//(1024*1024)}MB after: {last_err}", flush=True)
                     time.sleep(3 * c_try + random.uniform(0.5, 2.0))
 
                 if not chunk_ok:
@@ -499,7 +506,7 @@ def sync_image_chunked(
                 download_blob_to_file(sess, src_reg, src_repo, digest, size, dh_auth, tmp_path)
                 if verbose:
                     print(f"[{r['idx']}] uploading {digest[:19]} ({size/(1024*1024):.2f}MB) in {CHUNK_SIZE//(1024*1024)}MB chunks...", flush=True)
-                max_blob_s = 16000.0 if "mimo" in src.lower() else 1800.0
+                max_blob_s = min(16000.0, max(2400.0, (size / (1024 * 1024)) * 6.0))
                 upload_blob_chunked(sess, reg, full_repo, digest, tmp_path, acr_auth, verbose=verbose, max_blob_s=max_blob_s)
                 uploaded_mb += size / (1024 * 1024)
             finally:
