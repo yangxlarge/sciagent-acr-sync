@@ -1,8 +1,8 @@
 {
-  "wave": "wave2b-batch3-swerebenchv2-515",
-  "manifest_file": "sciagent_supp_wave2b_benchmarks.tsv",
-  "start_idx": 1073,
-  "batch_size": 515,
+  "wave": "wave2b-dh-auth-all-1105",
+  "manifest_file": "sciagent_supp_wave2b_pro_and_tail.tsv",
+  "start_idx": 0,
+  "batch_size": 1105,
   "shards": 20,
   "concurrency": 3,
   "acr_registry": "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com",
