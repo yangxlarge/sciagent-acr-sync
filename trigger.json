@@ -1,8 +1,8 @@
 {
-  "wave": "supp-wave3_mimo_00",
-  "manifest_file": "sciagent_supp_mimo.tsv",
+  "wave": "wave2b-batch1-msb187-ainstein244",
+  "manifest_file": "sciagent_supp_wave2b_benchmarks.tsv",
   "start_idx": 0,
-  "batch_size": 120,
+  "batch_size": 431,
   "shards": 20,
   "concurrency": 3,
   "acr_registry": "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com",
