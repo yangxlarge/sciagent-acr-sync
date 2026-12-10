@@ -91,6 +91,7 @@ class TokenCache:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._cache: dict[tuple[str, str], tuple[str, float]] = {}
+        self._realm_cache: dict[str, tuple[str, str]] = {}
 
     def get(self, sess: requests.Session, reg: str, repo: str, basic_b64: str | None, force: bool = False, actions: str = "pull") -> str:
         key = (reg, f"{repo}:{actions}")
@@ -100,32 +101,49 @@ class TokenCache:
                 hit = self._cache.get(key)
                 if hit and hit[1] > now + 60:
                     return hit[0]
-        if reg == "registry-1.docker.io":
-            url = f"https://auth.docker.io/token?service=registry.docker.io&scope=repository:{repo}:{actions}"
-            hdrs = {"Authorization": f"Basic {basic_b64}"} if basic_b64 else {}
-            r = sess.get(url, headers=hdrs, timeout=20)
-            r.raise_for_status()
-            tok = r.json().get("token") or r.json().get("access_token")
-        else:
-            # Discover realm/service from /v2/ challenge
-            probe = sess.get(f"https://{reg}/v2/", timeout=15)
-            wa = probe.headers.get("Www-Authenticate", "")
-            mr = re.search(r'realm="([^"]+)"', wa)
-            ms = re.search(r'service="([^"]+)"', wa)
-            if not mr:
-                raise RuntimeError(f"No Bearer realm from {reg}/v2/: status={probe.status_code} wa={wa}")
-            realm = mr.group(1)
-            svc = ms.group(1) if ms else ""
-            sep = "&" if "?" in realm else "?"
-            url = f"{realm}{sep}service={svc}&scope=repository:{repo}:{actions}"
-            hdrs = {"Authorization": f"Basic {basic_b64}"} if basic_b64 else {}
-            r = sess.get(url, headers=hdrs, timeout=20)
-            r.raise_for_status()
-            tok = r.json().get("token") or r.json().get("access_token")
-        ttl = 180 if reg == "registry-1.docker.io" else 420
-        with self._lock:
-            self._cache[key] = (tok, time.time() + ttl)
-        return tok
+        last_err: Exception | None = None
+        for attempt in range(1, 5):
+            try:
+                if reg == "registry-1.docker.io":
+                    url = f"https://auth.docker.io/token?service=registry.docker.io&scope=repository:{repo}:{actions}"
+                    hdrs = {"Connection": "close"}
+                    if basic_b64:
+                        hdrs["Authorization"] = f"Basic {basic_b64}"
+                    r = requests.get(url, headers=hdrs, timeout=25)
+                    r.raise_for_status()
+                    tok = r.json().get("token") or r.json().get("access_token")
+                else:
+                    with self._lock:
+                        rs = self._realm_cache.get(reg)
+                    if rs is None or attempt > 2:
+                        probe = requests.get(f"https://{reg}/v2/", headers={"Connection": "close"}, timeout=20)
+                        wa = probe.headers.get("Www-Authenticate", "")
+                        mr = re.search(r'realm="([^"]+)"', wa)
+                        ms = re.search(r'service="([^"]+)"', wa)
+                        if not mr:
+                            raise RuntimeError(f"No Bearer realm from {reg}/v2/: status={probe.status_code} wa={wa}")
+                        rs = (mr.group(1), ms.group(1) if ms else "")
+                        with self._lock:
+                            self._realm_cache[reg] = rs
+                    realm, svc = rs
+                    sep = "&" if "?" in realm else "?"
+                    url = f"{realm}{sep}service={svc}&scope=repository:{repo}:{actions}"
+                    hdrs = {"Connection": "close"}
+                    if basic_b64:
+                        hdrs["Authorization"] = f"Basic {basic_b64}"
+                    r = requests.get(url, headers=hdrs, timeout=25)
+                    r.raise_for_status()
+                    tok = r.json().get("token") or r.json().get("access_token")
+                ttl = 180 if reg == "registry-1.docker.io" else 420
+                with self._lock:
+                    self._cache[key] = (tok, time.time() + ttl)
+                return tok
+            except Exception as e:
+                last_err = e
+                if attempt == 4:
+                    raise RuntimeError(f"token fetch ({reg}/{repo}) failed: {e}") from e
+                time.sleep(2.5 * attempt + random.uniform(0.3, 1.2))
+        raise RuntimeError(f"token fetch ({reg}/{repo}) failed: {last_err}")
 
 
 TOKENS = TokenCache()
@@ -225,9 +243,9 @@ def upload_blob_chunked(
     for session_try in range(1, 2 if verbose else 4):
         if time.time() - t_start > max_blob_s:
             raise RuntimeError(f"blob wall-clock limit ({max_blob_s:.0f}s) exceeded for {digest[:19]}")
-        tok = TOKENS.get(sess, reg, full_repo, acr_auth, force=(session_try > 1), actions="pull,push")
         base_url = f"https://{reg}/v2/{full_repo}/blobs/uploads/"
         try:
+            tok = TOKENS.get(sess, reg, full_repo, acr_auth, force=(session_try > 1), actions="pull,push")
             r = requests.post(base_url, headers={"Authorization": f"Bearer {tok}", "Connection": "close"}, timeout=30)
             if r.status_code == 401:
                 tok = TOKENS.get(sess, reg, full_repo, acr_auth, force=True, actions="pull,push")
@@ -302,7 +320,7 @@ def upload_blob_chunked(
                             break
                         if pr.status_code == 416:
                             # Range already partially/fully applied on server; query upload status
-                            sr = sess.get(loc, headers={"Authorization": f"Bearer {tok}"}, timeout=20)
+                            sr = requests.get(loc, headers={"Authorization": f"Bearer {tok}", "Connection": "close"}, timeout=20)
                             if sr.status_code == 204 and "Range" in sr.headers:
                                 srv_end = int(sr.headers["Range"].split("-")[-1])
                                 offset = srv_end + 1
@@ -329,7 +347,7 @@ def upload_blob_chunked(
                         chunks_on_sock = 0
                         # Check whether the chunk actually completed on server before retrying
                         try:
-                            sr = sess.get(loc, headers={"Authorization": f"Bearer {tok}"}, timeout=15)
+                            sr = requests.get(loc, headers={"Authorization": f"Bearer {tok}", "Connection": "close"}, timeout=20)
                             if sr.status_code == 204 and "Range" in sr.headers:
                                 srv_end = int(sr.headers["Range"].split("-")[-1])
                                 if "Location" in sr.headers:
@@ -356,12 +374,12 @@ def upload_blob_chunked(
         # Finalize blob with PUT ?digest=... (fresh connection avoids stale keep-alive BrokenPipeError)
         sep = "&" if "?" in loc else "?"
         put_url = f"{loc}{sep}digest={digest}"
-        for p_try in range(1, 4):
-            tok = TOKENS.get(sess, reg, full_repo, acr_auth, force=(p_try > 1), actions="pull,push")
+        for p_try in range(1, 5):
             try:
+                tok = TOKENS.get(sess, reg, full_repo, acr_auth, force=(p_try > 1), actions="pull,push")
                 fr = requests.put(put_url, headers={"Authorization": f"Bearer {tok}", "Content-Length": "0", "Connection": "close"}, timeout=60)
             except Exception as e:
-                if p_try == 3:
+                if p_try == 4:
                     raise RuntimeError(f"PUT finalize exc: {e}") from e
                 time.sleep(3 * p_try)
                 continue
@@ -370,7 +388,7 @@ def upload_blob_chunked(
                 return time.time() - t_start
             if fr.status_code == 401:
                 continue
-            if p_try == 3:
+            if p_try == 4:
                 raise RuntimeError(f"PUT finalize HTTP {fr.status_code}: {fr.text[:160]}")
             time.sleep(3 * p_try)
 
@@ -395,23 +413,27 @@ def sync_image_chunked(
     sess = requests.Session()
     t0 = time.time()
 
-    # 1. Fetch source manifest (resolve amd64 if multi-arch index; auto-refresh on 401)
-    src_tok = TOKENS.get(sess, src_reg, src_repo, dh_auth, actions="pull")
-    mr = sess.get(
-        f"https://{src_reg}/v2/{src_repo}/manifests/{src_tag}",
-        headers={"Authorization": f"Bearer {src_tok}", "Accept": MANIFEST_ACCEPT},
-        timeout=30,
-    )
-    if mr.status_code == 401:
-        src_tok = TOKENS.get(sess, src_reg, src_repo, dh_auth, force=True, actions="pull")
-        mr = sess.get(
-            f"https://{src_reg}/v2/{src_repo}/manifests/{src_tag}",
-            headers={"Authorization": f"Bearer {src_tok}", "Accept": MANIFEST_ACCEPT},
-            timeout=30,
-        )
-    if mr.status_code == 404:
-        return (r["idx"], f"FAILED_404: {src}", dst)
-    mr.raise_for_status()
+    # 1. Fetch source manifest (resolve amd64 if multi-arch index; auto-refresh on 401, retry on transient drop)
+    mr = None
+    for mf_try in range(1, 4):
+        try:
+            src_tok = TOKENS.get(sess, src_reg, src_repo, dh_auth, force=(mf_try > 1), actions="pull")
+            mr = requests.get(
+                f"https://{src_reg}/v2/{src_repo}/manifests/{src_tag}",
+                headers={"Authorization": f"Bearer {src_tok}", "Accept": MANIFEST_ACCEPT, "Connection": "close"},
+                timeout=30,
+            )
+            if mr.status_code == 401:
+                continue
+            if mr.status_code == 404:
+                return (r["idx"], f"FAILED_404: {src}", dst)
+            mr.raise_for_status()
+            break
+        except Exception as e:
+            if mf_try == 3:
+                raise RuntimeError(f"GET manifest exc: {e}") from e
+            time.sleep(2 * mf_try)
+    assert mr is not None
     mf_bytes = mr.content
     mf_ct = mr.headers.get("Content-Type", "application/vnd.docker.distribution.manifest.v2+json")
     mf = mr.json()
@@ -425,9 +447,9 @@ def sync_image_chunked(
                 break
         if not cand:
             cand = mf["manifests"][0]["digest"]
-        mr2 = sess.get(
+        mr2 = requests.get(
             f"https://{src_reg}/v2/{src_repo}/manifests/{cand}",
-            headers={"Authorization": f"Bearer {src_tok}", "Accept": SINGLE_MANIFEST_ACCEPT},
+            headers={"Authorization": f"Bearer {src_tok}", "Accept": SINGLE_MANIFEST_ACCEPT, "Connection": "close"},
             timeout=30,
         )
         mr2.raise_for_status()
@@ -476,8 +498,8 @@ def sync_image_chunked(
 
     # 3. PUT manifest (fresh connection avoids stale keep-alive BrokenPipeError after long blob uploads)
     for m_try in range(1, 5):
-        tok = TOKENS.get(sess, reg, full_repo, acr_auth, force=(m_try > 1), actions="pull,push")
         try:
+            tok = TOKENS.get(sess, reg, full_repo, acr_auth, force=(m_try > 1), actions="pull,push")
             pr = requests.put(
                 f"https://{reg}/v2/{full_repo}/manifests/{acr_tag}",
                 data=mf_bytes,
