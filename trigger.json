@@ -1,8 +1,8 @@
 {
-  "wave": "supp-wave_t0_catchup",
-  "manifest_file": "sciagent_supp_t0_catchup.tsv",
+  "wave": "supp-wave3_mimo_00",
+  "manifest_file": "sciagent_supp_mimo.tsv",
   "start_idx": 0,
-  "batch_size": 731,
+  "batch_size": 120,
   "shards": 20,
   "concurrency": 3,
   "acr_registry": "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com",
