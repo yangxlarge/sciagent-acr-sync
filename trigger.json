@@ -1,8 +1,8 @@
 {
-  "wave": "wave2b-dh-auth-tail-r2-754",
-  "manifest_file": "sciagent_supp_wave2b_tail_r2.tsv",
+  "wave": "wave2b-dh-auth-tail-r3-381",
+  "manifest_file": "sciagent_supp_wave2b_tail_r3.tsv",
   "start_idx": 0,
-  "batch_size": 754,
+  "batch_size": 381,
   "shards": 20,
   "concurrency": 3,
   "acr_registry": "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com",
