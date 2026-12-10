@@ -164,14 +164,24 @@ def list_existing_tags(reg: str, ns: str, repos: set[str], acr_auth: str | None)
 def acr_blob_exists(sess: requests.Session, reg: str, full_repo: str, digest: str, acr_auth: str | None) -> bool:
     if (full_repo, digest) in KNOWN_BLOBS:
         return True
-    tok = TOKENS.get(sess, reg, full_repo, acr_auth, actions="pull,push")
-    r = sess.head(f"https://{reg}/v2/{full_repo}/blobs/{digest}", headers={"Authorization": f"Bearer {tok}"}, timeout=20)
-    if r.status_code == 401:
-        tok = TOKENS.get(sess, reg, full_repo, acr_auth, force=True, actions="pull,push")
-        r = sess.head(f"https://{reg}/v2/{full_repo}/blobs/{digest}", headers={"Authorization": f"Bearer {tok}"}, timeout=20)
-    if r.status_code == 200:
-        KNOWN_BLOBS.add((full_repo, digest))
-        return True
+    for attempt in range(1, 4):
+        try:
+            tok = TOKENS.get(sess, reg, full_repo, acr_auth, force=(attempt > 1), actions="pull,push")
+            r = requests.head(
+                f"https://{reg}/v2/{full_repo}/blobs/{digest}",
+                headers={"Authorization": f"Bearer {tok}", "Connection": "close"},
+                timeout=25,
+            )
+            if r.status_code == 401:
+                continue
+            if r.status_code == 200:
+                KNOWN_BLOBS.add((full_repo, digest))
+                return True
+            return False
+        except Exception:
+            if attempt == 3:
+                return False
+            time.sleep(2 * attempt)
     return False
 
 
@@ -455,7 +465,7 @@ def sync_image_chunked(
                 download_blob_to_file(sess, src_reg, src_repo, digest, size, dh_auth, tmp_path)
                 if verbose:
                     print(f"[{r['idx']}] uploading {digest[:19]} ({size/(1024*1024):.2f}MB) in {CHUNK_SIZE//(1024*1024)}MB chunks...", flush=True)
-                max_blob_s = 3600.0 if "mimo" in src.lower() else 1200.0
+                max_blob_s = 16000.0 if "mimo" in src.lower() else 1800.0
                 upload_blob_chunked(sess, reg, full_repo, digest, tmp_path, acr_auth, verbose=verbose, max_blob_s=max_blob_s)
                 uploaded_mb += size / (1024 * 1024)
             finally:
@@ -535,12 +545,13 @@ def main() -> None:
         if r["acr_tag"] in existing.get(r["acr_repo"], set()):
             return (r["idx"], "cached", dst)
         last_err = ""
-        for attempt in range(1, 2 if verbose_small else 4):
+        max_att = 1 if verbose_small else (2 if "mimo" in r["source_image"].lower() else 3)
+        for attempt in range(1, max_att + 1):
             try:
                 return sync_image_chunked(r, reg, ns, acr_auth, dh_auth, verbose=verbose_small)
             except Exception as e:
                 last_err = str(e).replace("\n", " | ")[:240]
-                print(f"[{r['idx']}] retry {attempt}/3: {last_err}", flush=True)
+                print(f"[{r['idx']}] retry {attempt}/{max_att}: {last_err}", flush=True)
                 backoff = (15 if "429" in last_err or "TOOMANYREQUESTS" in last_err else 6) * attempt
                 time.sleep(backoff + random.uniform(1.0, 3.0))
         return (r["idx"], f"FAILED: {last_err}", dst)
