@@ -239,6 +239,7 @@ def upload_blob_chunked(
 ) -> float:
     total_size = path.stat().st_size
     t_start = time.time()
+    cur_chunk_size = (16 * 1024 * 1024) if total_size >= 512 * 1024 * 1024 else CHUNK_SIZE
 
     for session_try in range(1, 2 if verbose else 4):
         if time.time() - t_start > max_blob_s:
@@ -268,7 +269,6 @@ def upload_blob_chunked(
         next_log_mb = 256
         session_failed = False
         bytes_on_sock = 0
-        cur_chunk_size = (24 * 1024 * 1024) if total_size >= 512 * 1024 * 1024 else CHUNK_SIZE
         up_sess = requests.Session()
 
         with path.open("rb") as f:
@@ -300,7 +300,7 @@ def upload_blob_chunked(
                             "Content-Length": str(len(chunk)),
                         }
                         ct0 = time.time()
-                        pr = up_sess.patch(loc, data=chunk, headers=hdrs, timeout=(90, 240))
+                        pr = up_sess.patch(loc, data=chunk, headers=hdrs, timeout=(240, 240))
                         if pr.status_code == 401:
                             tok = TOKENS.get(sess, reg, full_repo, acr_auth, force=True, actions="pull,push")
                             continue
