@@ -1,7 +1,7 @@
 {
-  "wave": "wave4_planA_hard_r2egym_w2",
+  "wave": "wave4_planA_hard_r2egym_w3",
   "manifest_file": "sciagent_all_hard_sync_manifest.tsv",
-  "start_idx": 1501,
+  "start_idx": 1801,
   "batch_size": 300,
   "shards": 12,
   "concurrency": 2,
