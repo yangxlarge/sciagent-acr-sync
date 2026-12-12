@@ -1,7 +1,7 @@
 {
-  "wave": "supp-wave3_mimo_08",
+  "wave": "supp-wave3_mimo_09",
   "manifest_file": "sciagent_supp_mimo.tsv",
-  "start_idx": 576,
+  "start_idx": 648,
   "batch_size": 72,
   "shards": 12,
   "concurrency": 1,
