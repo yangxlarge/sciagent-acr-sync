@@ -1,8 +1,8 @@
 {
-  "wave": "wave4_planA_hard_r2egym_w4",
+  "wave": "wave4_planA_hard_r2egym_w5",
   "manifest_file": "sciagent_all_hard_sync_manifest.tsv",
-  "start_idx": 2101,
-  "batch_size": 300,
+  "start_idx": 2401,
+  "batch_size": 308,
   "shards": 12,
   "concurrency": 2,
   "acr_registry": "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com",
