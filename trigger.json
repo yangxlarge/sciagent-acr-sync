@@ -1,10 +1,10 @@
 {
-  "wave": "wave5_planA_hard_swegym_w1",
-  "manifest_file": "sciagent_all_hard_sync_manifest.tsv",
-  "start_idx": 2709,
-  "batch_size": 300,
+  "wave": "supp-wave3_mimo_12",
+  "manifest_file": "sciagent_supp_mimo.tsv",
+  "start_idx": 864,
+  "batch_size": 72,
   "shards": 12,
-  "concurrency": 2,
+  "concurrency": 1,
   "acr_registry": "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com",
   "acr_namespace": "sciagent-rollout"
 }
