@@ -1,7 +1,7 @@
 {
-  "wave": "supp-wave4_catchup_1",
+  "wave": "supp-wave4_catchup_2",
   "manifest_file": "sciagent_supp_catchup.tsv",
-  "start_idx": 72,
+  "start_idx": 144,
   "batch_size": 72,
   "shards": 12,
   "concurrency": 1,
