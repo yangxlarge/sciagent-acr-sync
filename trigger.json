@@ -1,10 +1,10 @@
 {
-  "wave": "supp-wave4_catchup_4",
-  "manifest_file": "sciagent_supp_catchup.tsv",
-  "start_idx": 288,
-  "batch_size": 7,
-  "shards": 7,
-  "concurrency": 1,
+  "wave": "tb-all-20261216-186",
+  "manifest_file": "sciagent_tb_all_20261216.tsv",
+  "start_idx": 0,
+  "batch_size": 186,
+  "shards": 16,
+  "concurrency": 3,
   "acr_registry": "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com",
   "acr_namespace": "sciagent-rollout"
 }
