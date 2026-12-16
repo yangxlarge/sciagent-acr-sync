@@ -1,8 +1,8 @@
 {
-  "wave": "tb-all-20261216-186",
-  "manifest_file": "sciagent_tb_all_20261216.tsv",
+  "wave": "tb-catchup-ghcr-20261216",
+  "manifest_file": "sciagent_tb_catchup95_20261216.tsv",
   "start_idx": 0,
-  "batch_size": 186,
+  "batch_size": 95,
   "shards": 16,
   "concurrency": 3,
   "acr_registry": "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com",

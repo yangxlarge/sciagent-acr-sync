@@ -428,6 +428,7 @@ def sync_image_chunked(
     full_repo = f"{ns}/{acr_repo}"
     dst = f"{reg}/{full_repo}:{acr_tag}"
     src_reg, src_repo, src_tag = parse_image_ref(src)
+    src_auth = dh_auth if src_reg == "registry-1.docker.io" else None
 
     sess = requests.Session()
     t0 = time.time()
@@ -436,7 +437,7 @@ def sync_image_chunked(
     mr = None
     for mf_try in range(1, 4):
         try:
-            src_tok = TOKENS.get(sess, src_reg, src_repo, dh_auth, force=(mf_try > 1), actions="pull")
+            src_tok = TOKENS.get(sess, src_reg, src_repo, src_auth, force=(mf_try > 1), actions="pull")
             mr = requests.get(
                 f"https://{src_reg}/v2/{src_repo}/manifests/{src_tag}",
                 headers={"Authorization": f"Bearer {src_tok}", "Accept": MANIFEST_ACCEPT, "Connection": "close"},
@@ -503,7 +504,7 @@ def sync_image_chunked(
             try:
                 if verbose:
                     print(f"[{r['idx']}] pulling {digest[:19]} ({size/(1024*1024):.2f}MB)...", flush=True)
-                download_blob_to_file(sess, src_reg, src_repo, digest, size, dh_auth, tmp_path)
+                download_blob_to_file(sess, src_reg, src_repo, digest, size, src_auth, tmp_path)
                 if verbose:
                     print(f"[{r['idx']}] uploading {digest[:19]} ({size/(1024*1024):.2f}MB) in {CHUNK_SIZE//(1024*1024)}MB chunks...", flush=True)
                 max_blob_s = min(16000.0, max(2400.0, (size / (1024 * 1024)) * 6.0))
