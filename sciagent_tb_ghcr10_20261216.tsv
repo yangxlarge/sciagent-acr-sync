@@ -1,0 +1,11 @@
+idx	pool	instance_id	repo	source_image	acr_repo	acr_tag
+0	harbor_mix	gaia2-gaia2-adaptability-0601-mz4dh4tml93gims9dxwrcz7i16t0p5ud	harbor_mix	ghcr.io/linhaowei1/gaia2:20260418	sciagent-tb-all-0	tb-97819541f50ebd73
+1	harbor_mix	gpqa-diamond-76	harbor_mix	ghcr.io/linhaowei1/harbor-mix-batch1:631339f58a1f	sciagent-tb-all-0	tb-03714b120b25d0c9
+2	harbor_mix	gso-gso-huggingface--datasets-5994036	harbor_mix	ghcr.io/linhaowei1/harbor-mix:44c89f056bed	sciagent-tb-all-0	tb-5f710c5347087848
+3	harbor_mix	gso-gso-numpy--numpy-ef5e545	harbor_mix	ghcr.io/linhaowei1/harbor-mix:7d93fafef3f0	sciagent-tb-all-0	tb-d362a160614f2da7
+4	harbor_mix	gso-gso-pandas-dev--pandas-061c2e9	harbor_mix	ghcr.io/linhaowei1/harbor-mix:af80a724f424	sciagent-tb-all-0	tb-8d9fd73507648d34
+5	harbor_mix	gso-gso-pandas-dev--pandas-2cdca01	harbor_mix	ghcr.io/linhaowei1/harbor-mix:0a178587bfed	sciagent-tb-all-0	tb-0db07e9c227c88d1
+6	harbor_mix	omnimath-omnimath_20	harbor_mix	ghcr.io/linhaowei1/omnimath:0412	sciagent-tb-all-0	tb-c87a8c0764a1b791
+7	harbor_mix	spider2-airport001	harbor_mix	ghcr.io/linhaowei1/spider2-dbt-airport001:latest	sciagent-tb-all-0	tb-d290bad0670e290d
+8	harbor_mix	spider2-twilio001	harbor_mix	ghcr.io/linhaowei1/spider2-dbt-twilio001:latest	sciagent-tb-all-0	tb-5363ff34223084e3
+9	harbor_mix	widesearch-widesearch-ws-zh-085	harbor_mix	ghcr.io/linhaowei1/widebench:20260420	sciagent-tb-all-0	tb-383cbc17c3d70472

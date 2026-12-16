@@ -1,10 +1,10 @@
 {
-  "wave": "tb-catchup-ghcr-20261216",
-  "manifest_file": "sciagent_tb_catchup95_20261216.tsv",
+  "wave": "tb-ghcr10-final-20261216",
+  "manifest_file": "sciagent_tb_ghcr10_20261216.tsv",
   "start_idx": 0,
-  "batch_size": 95,
-  "shards": 16,
-  "concurrency": 3,
+  "batch_size": 10,
+  "shards": 10,
+  "concurrency": 1,
   "acr_registry": "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com",
   "acr_namespace": "sciagent-rollout"
 }

@@ -1,0 +1,9 @@
+{
+  "wave": "tb-build-tail105-20261216",
+  "manifest_file": "sciagent_tb_build_tail105.tsv",
+  "start_idx": 0,
+  "batch_size": 105,
+  "shards": 20,
+  "acr_registry": "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com",
+  "acr_namespace": "sciagent-rollout"
+}

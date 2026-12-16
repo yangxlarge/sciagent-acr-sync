@@ -1,0 +1,136 @@
+name: Build Tail Terminal-Bench Dockerfiles to Aliyun ACR (Shanghai)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "build_trigger.json"
+  workflow_dispatch:
+    inputs:
+      manifest_file:
+        description: "TSV build manifest path in repo"
+        required: true
+        default: "sciagent_tb_build_tail105.tsv"
+      start_idx:
+        description: "Start row index"
+        required: true
+        default: "0"
+      batch_size:
+        description: "Total tasks to build"
+        required: true
+        default: "105"
+      shards:
+        description: "Parallel GitHub runner shards (1-20)"
+        required: true
+        default: "20"
+      acr_registry:
+        description: "Aliyun ACR public registry host"
+        required: true
+        default: "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com"
+      acr_namespace:
+        description: "Aliyun ACR namespace"
+        required: true
+        default: "sciagent-rollout"
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.make-matrix.outputs.matrix }}
+      manifest_file: ${{ steps.make-matrix.outputs.manifest_file }}
+      acr_registry: ${{ steps.make-matrix.outputs.acr_registry }}
+      acr_namespace: ${{ steps.make-matrix.outputs.acr_namespace }}
+    steps:
+      - name: Checkout trigger config
+        uses: actions/checkout@v4
+
+      - name: Compute build shard ranges
+        id: make-matrix
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          IN_MANIFEST: ${{ inputs.manifest_file }}
+          IN_START: ${{ inputs.start_idx }}
+          IN_BATCH: ${{ inputs.batch_size }}
+          IN_SHARDS: ${{ inputs.shards }}
+          IN_REG: ${{ inputs.acr_registry }}
+          IN_NS: ${{ inputs.acr_namespace }}
+        run: |
+          python3 - <<'PY'
+          import json, math, os
+          from pathlib import Path
+
+          cfg = {}
+          if os.environ.get("EVENT_NAME") == "push" and Path("build_trigger.json").exists():
+              cfg = json.loads(Path("build_trigger.json").read_text(encoding="utf-8"))
+
+          manifest_file = str(cfg.get("manifest_file") or os.environ.get("IN_MANIFEST") or "sciagent_tb_build_tail105.tsv")
+          start = max(0, int(cfg.get("start_idx", os.environ.get("IN_START") or 0)))
+          total = max(1, int(cfg.get("batch_size", os.environ.get("IN_BATCH") or 105)))
+          shards = max(1, min(20, int(cfg.get("shards", os.environ.get("IN_SHARDS") or 20))))
+          acr_reg = str(cfg.get("acr_registry") or os.environ.get("IN_REG") or "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com")
+          acr_ns = str(cfg.get("acr_namespace") or os.environ.get("IN_NS") or "sciagent-rollout")
+
+          per = math.ceil(total / shards)
+          entries = []
+          for i in range(shards):
+              s = start + i * per
+              rem = (start + total) - s
+              if rem <= 0:
+                  break
+              cnt = min(per, rem)
+              entries.append({"shard": i, "start": s, "count": cnt, "end": s + cnt - 1})
+
+          payload = json.dumps(entries)
+          print("Build shard plan:", payload)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"matrix={payload}\n")
+              f.write(f"manifest_file={manifest_file}\n")
+              f.write(f"acr_registry={acr_reg}\n")
+              f.write(f"acr_namespace={acr_ns}\n")
+          PY
+
+  build-shard:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.matrix) }}
+    name: "Build Shard ${{ matrix.shard }} (idx ${{ matrix.start }}..${{ matrix.end }})"
+    steps:
+      - name: Free runner disk space (+25GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/share/swift || true
+          df -h /
+
+      - name: Checkout manifest
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx (docker-container driver for OCI export)
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Aliyun ACR and Docker Hub
+        env:
+          ACR_REG: ${{ needs.plan.outputs.acr_registry }}
+          ACR_USER: ${{ secrets.ACR_USERNAME }}
+          ACR_PASS: ${{ secrets.ACR_PASSWORD }}
+          DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          USER_EFF="${ACR_USER:-xlarge}"
+          echo "$ACR_PASS" | docker login "$ACR_REG" -u "$USER_EFF" --password-stdin
+          if [ -n "${DH_USER:-}" ] && [ -n "${DH_TOKEN:-}" ]; then
+            echo "$DH_TOKEN" | docker login -u "$DH_USER" --password-stdin
+          fi
+
+      - name: Build & push shard to Aliyun ACR
+        env:
+          MANIFEST: ${{ needs.plan.outputs.manifest_file }}
+          START_IDX: ${{ matrix.start }}
+          BATCH_SIZE: ${{ matrix.count }}
+          ACR_REG: ${{ needs.plan.outputs.acr_registry }}
+          ACR_NS: ${{ secrets.ACR_NAMESPACE || needs.plan.outputs.acr_namespace }}
+        run: |
+          python3 build_and_push_acr.py
