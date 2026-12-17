@@ -1,9 +1,9 @@
 {
-  "wave": "swe-sweep-200-20261217",
-  "manifest_file": "sciagent_swesweep_200.tsv",
+  "manifest_file": "sciagent_swesweep_overseas12.tsv",
   "start_idx": 0,
-  "batch_size": 200,
-  "shards": 20,
+  "batch_size": 12,
+  "shards": 12,
   "acr_registry": "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com",
-  "acr_namespace": "sciagent-rollout"
+  "acr_namespace": "sciagent-rollout",
+  "note": "SWE-sweep overseas rescue 12 Dockerfiles (agda, dart-sdk, luxon, rails, ruff, z3) 1-per-shard"
 }
