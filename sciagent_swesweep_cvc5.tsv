@@ -1,0 +1,3 @@
+idx	suite	task_id	repo_name	repo_url	repo_sha	ctx_rel	df_rel	acr_repo	acr_tag
+0	swe_sweep_env	swe-sweep__cvc5	swe_sweep	https://github.com/facebookresearch/swe-sweep.git	3cd65a2d8dd9275da8ec24963aa807ebff9243f2	tasks/swe-sweep__cvc5/environment	tasks/swe-sweep__cvc5/environment/Dockerfile	sciagent-swesweep-0	sws-env-ebf67282c173ca
+1	swe_sweep_verifier	swe-sweep__cvc5	swe_sweep	https://github.com/facebookresearch/swe-sweep.git	3cd65a2d8dd9275da8ec24963aa807ebff9243f2	tasks/swe-sweep__cvc5/tests	tasks/swe-sweep__cvc5/tests/Dockerfile	sciagent-swesweep-0	sws-verifier-b8927f154173e0
