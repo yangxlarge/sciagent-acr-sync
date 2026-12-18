@@ -2,8 +2,10 @@
   "manifest_file": "sciagent_tb_verifiers_tail13.tsv",
   "start_idx": 0,
   "batch_size": 13,
-  "shards": 13,
+  "shards": 1,
   "acr_registry": "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com",
   "acr_namespace": "sciagent-rollout",
-  "note": "Build remaining 13 Separate-Mode Verifier images (5 TB-Science main + 8 TB v4.1) overseas via BuildKit -> Aliyun Shanghai ACR"
+  "note": "Build remaining 13 Separate-Mode Verifier images (5 TB-Science main + 8 TB v4.1) overseas via BuildKit -> Aliyun Shanghai ACR",
+  "tsv_file": "sciagent_tb_verifiers_tail1_fsu.tsv",
+  "run_tag": "verifier_tail1_fsu_retry_20261218_1745"
 }
