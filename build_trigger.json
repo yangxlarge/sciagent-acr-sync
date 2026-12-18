@@ -1,9 +1,9 @@
 {
-  "manifest_file": "sciagent_swesweep_cvc5.tsv",
+  "manifest_file": "sciagent_tb_verifiers_tail13.tsv",
   "start_idx": 0,
-  "batch_size": 2,
-  "shards": 2,
+  "batch_size": 13,
+  "shards": 13,
   "acr_registry": "crpi-me4h0ledv7sgyo29.cn-shanghai.personal.cr.aliyuncs.com",
   "acr_namespace": "sciagent-rollout",
-  "note": "SWE-sweep overseas rescue for cvc5 (antlr3.org download blocked in China)"
+  "note": "Build remaining 13 Separate-Mode Verifier images (5 TB-Science main + 8 TB v4.1) overseas via BuildKit -> Aliyun Shanghai ACR"
 }
